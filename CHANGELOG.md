@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- Toolchain go1.26.12 and golang.org/x/net v0.64.0 to clear GO-2026-7052 (net/http trailer CPU
+  exhaustion) reported by govulncheck.
+
 ### Fixed
 
 - mDNS discovery now pins the multicast query to each interface (`IP_MULTICAST_IF`). Binding the
