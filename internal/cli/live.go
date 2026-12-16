@@ -397,6 +397,7 @@ type viewStats struct {
 	liveview.Stats `yaml:",inline"`
 	Width          int           `json:"width" yaml:"width"`
 	Height         int           `json:"height" yaml:"height"`
+	Reconnects     int64         `json:"reconnects" yaml:"reconnects"`
 	Packets        int64         `json:"packets" yaml:"packets"`
 	Bytes          int64         `json:"bytes" yaml:"bytes"`
 	Duration       time.Duration `json:"duration" yaml:"duration"`
@@ -410,6 +411,7 @@ func (r viewStats) Rows() [][]string {
 		{"keyframes", strconv.FormatInt(r.Keyframes, 10)},
 		{"skipped", strconv.FormatInt(r.Skipped, 10)},
 		{"size", fmt.Sprintf("%dx%d", r.Width, r.Height)},
+		{"reconnects", strconv.FormatInt(r.Reconnects, 10)},
 		{"packets", strconv.FormatInt(r.Packets, 10)},
 		{"bytes", humanBytes(r.Bytes)},
 		{"duration", r.Duration.Round(time.Millisecond).String()},
@@ -421,11 +423,14 @@ func (r viewStats) Plain() string { return strconv.FormatInt(r.Frames, 10) }
 
 func (a *App) newStreamViewCommand(port *int) *cobra.Command {
 	var (
-		useWebcam bool
-		res       webcam.Resolution
-		fov       webcam.FOV
-		rotate    int
-		idle      time.Duration
+		useWebcam     bool
+		res           webcam.Resolution
+		fov           webcam.FOV
+		rotate        int
+		idle          time.Duration
+		reconnect     bool
+		reconnectFor  time.Duration
+		reconnectWait time.Duration
 	)
 	view := &cobra.Command{
 		Use:   "view",
@@ -434,8 +439,11 @@ func (a *App) newStreamViewCommand(port *int) *cobra.Command {
 decoder, showing every picture the moment it is decoded. There is no external
 player and no buffering stage, so the only latency left is the camera's own
 encoder. Close the window, press Esc, or hit Ctrl-C to stop; the camera stream
-is stopped as well. Press r to turn the picture clockwise and R counter-clockwise. Native display exists on macOS builds; elsewhere use
-"stream play" with an external player.`,
+is stopped as well. Press r to turn the picture clockwise and R counter-clockwise.
+If packets stop (cable pulled, camera restarted) the window stays open with
+"reconnecting" in its title and the stream is restarted once the camera is back.
+Native display exists on macOS builds; elsewhere use "stream play" with an
+external player.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if !viewer.ValidRotation(rotate) {
@@ -447,15 +455,22 @@ is stopped as well. Press r to turn the picture clockwise and R counter-clockwis
 			}
 			defer func() { _ = conn.Close() }()
 			bound := conn.LocalAddr().(*net.UDPAddr).Port //nolint:forcetypeassert // Listen always returns a UDP address
+			live := liveOptions{webcam: useWebcam, res: res, fov: fov, hasFOV: cmd.Flags().Changed("fov"), port: bound}
+
 			cam, err := a.connect(cmd.Context())
 			if err != nil {
 				return err
 			}
-			stopFn, err := a.startLive(cmd.Context(), cam, liveOptions{webcam: useWebcam, res: res, fov: fov, hasFOV: cmd.Flags().Changed("fov"), port: bound})
+			stopFn, err := a.startLive(cmd.Context(), cam, live)
 			if err != nil {
 				return err
 			}
-			defer stopFn()
+			streaming := true
+			defer func() {
+				if streaming {
+					stopFn()
+				}
+			}()
 
 			title := "GoPro HERO9 preview"
 			if useWebcam {
@@ -475,18 +490,63 @@ is stopped as well. Press r to turn the picture clockwise and R counter-clockwis
 			defer cancel()
 			feed := liveview.New(scr)
 			var (
-				recvStats stream.Stats
-				recvErr   error
-				done      = make(chan struct{})
+				total      stream.Stats
+				reconnects int64
+				recvErr    error
+				done       = make(chan struct{})
 			)
-			go func() {
-				defer close(done)
-				recvStats, recvErr = stream.Receive(rctx, conn, feed, stream.ReceiveOptions{IdleTimeout: idle})
-				scr.Close()
-			}()
+			// Printed before the session goroutine starts so stderr has a
+			// single writer at any time (the goroutine while the window runs).
 			if !a.opts.Quiet {
 				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "viewing (close the window or press Esc to stop)")
 			}
+			go func() {
+				defer close(done)
+				defer scr.Close()
+				var stats stream.Stats
+				stats, recvErr = stream.Receive(rctx, conn, feed, stream.ReceiveOptions{IdleTimeout: idle})
+				total = addStats(total, stats)
+				if !reconnect || rctx.Err() != nil || stats.Packets == 0 || feed.Err() != nil {
+					return
+				}
+				// The stream went quiet after delivering pictures: keep the
+				// window and bring the camera back.
+				lost := time.Now()
+				for rctx.Err() == nil {
+					if reconnectFor > 0 && time.Since(lost) > reconnectFor {
+						recvErr = fmt.Errorf("stream view: camera did not come back within %s", reconnectFor)
+						return
+					}
+					scr.SetTitle(title + " (reconnecting)")
+					streaming = false
+					if !a.opts.Quiet {
+						_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "stream stopped after %d packets; reconnecting\n", stats.Packets)
+					}
+					select {
+					case <-rctx.Done():
+						return
+					case <-time.After(reconnectWait):
+					}
+					newCam, cerr := a.connect(rctx)
+					if cerr != nil {
+						continue
+					}
+					newStop, serr := a.startLive(rctx, newCam, live)
+					if serr != nil {
+						continue
+					}
+					stopFn, streaming = newStop, true
+					reconnects++
+					feed.Reset()
+					scr.SetTitle(title)
+					stats, recvErr = stream.Receive(rctx, conn, feed, stream.ReceiveOptions{IdleTimeout: idle})
+					total = addStats(total, stats)
+					if rctx.Err() != nil || feed.Err() != nil {
+						return
+					}
+					lost = time.Now()
+				}
+			}()
 			_ = scr.Run()
 			cancel()
 			<-done
@@ -502,13 +562,27 @@ is stopped as well. Press r to turn the picture clockwise and R counter-clockwis
 				}
 			}
 			w, h := scr.Size()
-			return a.print(cmd, viewStats{Stats: feed.Stats(), Width: w, Height: h, Packets: recvStats.Packets, Bytes: recvStats.Bytes, Duration: recvStats.Duration, Mbps: recvStats.Bitrate() / 1e6})
+			return a.print(cmd, viewStats{Stats: feed.Stats(), Width: w, Height: h, Reconnects: reconnects, Packets: total.Packets, Bytes: total.Bytes, Duration: total.Duration, Mbps: total.Bitrate() / 1e6})
 		},
 	}
 	view.Flags().BoolVar(&useWebcam, "webcam", false, "use the full-resolution webcam stream instead of the preview")
 	view.Flags().Var(&res, "res", "webcam resolution when --webcam is set")
 	view.Flags().Var(&fov, "fov", "webcam digital lens when --webcam is set")
 	view.Flags().IntVar(&rotate, "rotate", 0, "rotate the picture clockwise: 0, 90, 180 or 270 (press r / R in the window to turn live)")
-	view.Flags().DurationVar(&idle, "idle-timeout", 10*time.Second, "give up when no packets arrive for this long")
+	view.Flags().DurationVar(&idle, "idle-timeout", 10*time.Second, "treat the stream as lost when no packets arrive for this long")
+	view.Flags().BoolVar(&reconnect, "reconnect", true, "keep the window open and restart the stream when the camera comes back")
+	view.Flags().DurationVar(&reconnectFor, "reconnect-timeout", 0, "give up reconnecting after this long (0 = until the window is closed)")
+	view.Flags().DurationVar(&reconnectWait, "reconnect-wait", 2*time.Second, "pause between reconnect attempts")
 	return view
+}
+
+// addStats merges a session's receive statistics into a running total.
+func addStats(total, s stream.Stats) stream.Stats {
+	total.Packets += s.Packets
+	total.Bytes += s.Bytes
+	total.Duration += s.Duration
+	if total.FirstPacket == 0 {
+		total.FirstPacket = s.FirstPacket
+	}
+	return total
 }

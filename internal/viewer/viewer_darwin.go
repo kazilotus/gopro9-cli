@@ -97,6 +97,12 @@ func (s *screen) Rotate(degrees int) error {
 
 func (s *screen) Rotation() int { return int(C.gv_rotation()) }
 
+func (s *screen) SetTitle(title string) {
+	ct := C.CString(title)
+	defer C.free(unsafe.Pointer(ct))
+	C.gv_set_title(ct)
+}
+
 func (s *screen) Size() (int, int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

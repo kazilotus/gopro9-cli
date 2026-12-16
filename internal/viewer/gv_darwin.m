@@ -251,6 +251,15 @@ void gv_set_rotation(int degrees) {
 
 int gv_rotation(void) { return gRotate; }
 
+void gv_set_title(const char *title) {
+    NSString *t = [NSString stringWithUTF8String:title];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!gClosed) {
+            gWindow.title = t;
+        }
+    });
+}
+
 void gv_close(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!gClosed) {

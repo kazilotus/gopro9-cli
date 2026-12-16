@@ -13,7 +13,10 @@ All notable changes to this project are documented here. The format follows
   re-framed for the hardware decoder (`pkg/gopro/h264`) and handed to
   `AVSampleBufferDisplayLayer`, which shows each picture the moment it is decoded. Supports
   the preview and the webcam stream (`--webcam --res --fov`) and `--rotate 90|180|270`,
-  with `r` / `R` turning the picture live. Verified on
+  with `r` / `R` turning the picture live. When packets stop (cable pulled, camera
+  restarted) the window stays open with "reconnecting" in its title and the same stream is
+  restarted once the camera answers again (`--reconnect`, `--reconnect-timeout`,
+  `--reconnect-wait`). Verified on
   hardware at 1080p30 with about 4 % CPU. Other platforms get a clear "unsupported" exit
   and keep `stream play`.
 - `--fov` on `stream play` and `stream record` when `--webcam` is set.

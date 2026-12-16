@@ -97,7 +97,9 @@ gopro9 stream view --webcam --res 1080 --rotate 180  # camera mounted upside dow
 gopro9 stream view --webcam --res 1080 --rotate 90   # portrait; r / R turn it live
 ```
 
-Close the window or press Esc to stop; the stream is stopped on the camera too. This
+Close the window or press Esc to stop; the stream is stopped on the camera too. If the
+cable is pulled or the camera restarts, the window stays up with "reconnecting" in the
+title and the stream resumes by itself once the camera is back. This
 needs a macOS build with cgo (the release archives and `go install` on a Mac both are).
 Elsewhere, `stream play` opens the same stream in ffplay, mpv or vlc.
 

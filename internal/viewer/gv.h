@@ -26,6 +26,9 @@ void gv_set_rotation(int degrees);
 // gv_rotation returns the current rotation in degrees.
 int gv_rotation(void);
 
+// gv_set_title changes the window title. Any thread.
+void gv_set_title(const char *title);
+
 // gv_close closes the window from any thread, which makes gv_run return.
 void gv_close(void);
 

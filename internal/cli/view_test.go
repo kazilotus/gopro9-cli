@@ -26,6 +26,7 @@ type testScreen struct {
 	frames  int
 	formats int
 	opts    viewer.Options
+	titles  []string
 	done    chan struct{}
 	once    sync.Once
 }
@@ -62,6 +63,12 @@ func (s *testScreen) Size() (int, int) { return 64, 64 }
 
 func (s *testScreen) Rotate(int) error { return nil }
 func (s *testScreen) Rotation() int    { return s.opts.Rotate }
+
+func (s *testScreen) SetTitle(title string) {
+	s.mu.Lock()
+	s.titles = append(s.titles, title)
+	s.mu.Unlock()
+}
 
 func runCamScreen(t *testing.T, cam *fakecam.Server, open func(viewer.Options) (viewer.Screen, error), args ...string) (string, string, int) {
 	t.Helper()
@@ -157,4 +164,67 @@ func TestStreamViewUsageErrors(t *testing.T) {
 	assert.Contains(t, errOut, "rotate")
 	_, _, code = runCamScreen(t, cam, open, "stream", "view", "--webcam", "--res", "4k")
 	assert.Equal(t, 64, code)
+}
+
+func TestStreamViewReconnectsWhenStreamStops(t *testing.T) {
+	cam := fakecam.New(t)
+	port := freePort(t)
+	cam.StreamPort = port
+	cam.StreamFixture = streamFixture(t)
+	cam.StreamPackets = 20   // ~1.4 fixture loops ≈ 40 pictures, then silence
+	scr := newTestScreen(70) // needs a second session to get there
+	open := func(o viewer.Options) (viewer.Screen, error) { scr.opts = o; return scr, nil }
+
+	out, errOut, code := runCamScreen(t, cam, open, "stream", "view", "--webcam", "--udp-port", strconv.Itoa(port),
+		"--idle-timeout", "300ms", "--reconnect-wait", "100ms", "--output", "json")
+	require.Equal(t, 0, code, errOut)
+	assert.Contains(t, errOut, "reconnecting")
+	assert.Contains(t, out, `"reconnects": 1`)
+	assert.GreaterOrEqual(t, scr.frames, 70)
+	assert.Contains(t, strings.Join(scr.titles, "|"), "(reconnecting)")
+	assert.Equal(t, "GoPro HERO9 webcam", scr.titles[len(scr.titles)-1], "title restored once streaming again")
+	starts := 0
+	for _, r := range cam.Snapshot() {
+		if strings.HasPrefix(r, "GET /gopro/webcam/start") {
+			starts++
+		}
+	}
+	assert.Equal(t, 2, starts, "one start per session")
+	assert.Equal(t, 1, cam.WebcamStatus, "stopped at the end")
+}
+
+func TestStreamViewReconnectDisabledEndsWithStream(t *testing.T) {
+	cam := fakecam.New(t)
+	port := freePort(t)
+	cam.StreamPort = port
+	cam.StreamFixture = streamFixture(t)
+	cam.StreamPackets = 20
+	scr := newTestScreen(0) // never closes itself
+	open := func(viewer.Options) (viewer.Screen, error) { return scr, nil }
+
+	out, errOut, code := runCamScreen(t, cam, open, "stream", "view", "--udp-port", strconv.Itoa(port),
+		"--idle-timeout", "300ms", "--reconnect=false", "--output", "json")
+	require.Equal(t, 0, code, errOut)
+	assert.NotContains(t, errOut, "reconnecting")
+	assert.Contains(t, out, `"reconnects": 0`)
+	assert.Positive(t, scr.frames)
+}
+
+func TestStreamViewReconnectGivesUpAfterTimeout(t *testing.T) {
+	cam := fakecam.New(t)
+	port := freePort(t)
+	cam.StreamPort = port
+	cam.StreamFixture = streamFixture(t)
+	cam.StreamPackets = 10
+	scr := newTestScreen(0)
+	open := func(viewer.Options) (viewer.Screen, error) { return scr, nil }
+	// After the first session the camera disappears for good.
+	go func() {
+		time.Sleep(400 * time.Millisecond)
+		cam.Close()
+	}()
+	_, errOut, code := runCamScreen(t, cam, open, "stream", "view", "--udp-port", strconv.Itoa(port),
+		"--idle-timeout", "300ms", "--reconnect-wait", "100ms", "--reconnect-timeout", "1s")
+	assert.Equal(t, 74, code)
+	assert.Contains(t, errOut, "did not come back")
 }

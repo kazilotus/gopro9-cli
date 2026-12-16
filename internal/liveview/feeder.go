@@ -29,6 +29,7 @@ type Feeder struct {
 	demux  *mpegts.Demuxer
 
 	mu        sync.Mutex
+	carried   mpegts.Stats // demuxer counters from sessions before a Reset
 	sps, pps  []byte
 	formatSet bool
 	needKey   bool
@@ -50,16 +51,38 @@ func New(screen viewer.Screen) *Feeder {
 func (f *Feeder) Write(p []byte) (int, error) {
 	f.mu.Lock()
 	err := f.err
+	demux := f.demux
 	f.mu.Unlock()
 	if err != nil {
 		return 0, err
 	}
-	return f.demux.Write(p)
+	return demux.Write(p)
+}
+
+// Reset prepares for a new stream session after a reconnect: demuxer state
+// is discarded and display resumes at the next keyframe. Parameter sets are
+// kept so an unchanged format does not reinstall. Counters carry on.
+func (f *Feeder) Reset() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	stats := f.demux.Stats()
+	f.demux = mpegts.NewDemuxer(f.onAccessUnit)
+	f.carried.Packets += stats.Packets
+	f.carried.SyncLosses += stats.SyncLosses
+	f.carried.Discontinuities += stats.Discontinuities
+	f.carried.Dropped += stats.Dropped
+	f.carried.AccessUnits += stats.AccessUnits
+	f.needKey = true
 }
 
 // Flush emits a picture still being assembled. A live stream completes each
 // picture when the next one starts, so this only matters at end of stream.
-func (f *Feeder) Flush() { f.demux.Flush() }
+func (f *Feeder) Flush() {
+	f.mu.Lock()
+	demux := f.demux
+	f.mu.Unlock()
+	demux.Flush()
+}
 
 // Err returns the first fatal error, if any.
 func (f *Feeder) Err() error {
@@ -72,7 +95,13 @@ func (f *Feeder) Err() error {
 func (f *Feeder) Stats() Stats {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return Stats{Frames: f.frames, Keyframes: f.keyframes, Skipped: f.skipped + f.demux.Stats().Dropped, Demux: f.demux.Stats()}
+	d := f.demux.Stats()
+	d.Packets += f.carried.Packets
+	d.SyncLosses += f.carried.SyncLosses
+	d.Discontinuities += f.carried.Discontinuities
+	d.Dropped += f.carried.Dropped
+	d.AccessUnits += f.carried.AccessUnits
+	return Stats{Frames: f.frames, Keyframes: f.keyframes, Skipped: f.skipped + d.Dropped, Demux: d}
 }
 
 func (f *Feeder) onAccessUnit(au mpegts.AccessUnit) {

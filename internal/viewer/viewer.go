@@ -50,4 +50,6 @@ type Screen interface {
 	Rotate(degrees int) error
 	// Rotation reports the current clockwise angle.
 	Rotation() int
+	// SetTitle changes the window title (used to show "reconnecting").
+	SetTitle(title string)
 }

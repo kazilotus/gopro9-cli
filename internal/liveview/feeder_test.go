@@ -63,6 +63,8 @@ func (s *fakeScreen) Size() (int, int) { return 64, 64 }
 func (s *fakeScreen) Rotate(int) error { return nil }
 func (s *fakeScreen) Rotation() int    { return 0 }
 
+func (s *fakeScreen) SetTitle(string) {}
+
 func fixture(t *testing.T) []byte {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("..", "..", "testdata", "streams", "testsrc_64x64_1s.ts"))
@@ -148,4 +150,26 @@ func TestFeederIgnoresPayloadFreePackets(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, f.Stats().Frames)
 	assert.Equal(t, int64(7), f.Stats().Demux.Packets)
+}
+
+func TestFeederResetResumesAtKeyframeAndKeepsCounters(t *testing.T) {
+	t.Parallel()
+	scr := &fakeScreen{}
+	f := liveview.New(scr)
+	b := fixture(t)
+	_, _ = f.Write(b)
+	f.Flush()
+	require.Equal(t, int64(30), f.Stats().Frames)
+
+	f.Reset()
+	// Replay from the middle of a GOP: frames before the next IDR are skipped,
+	// the format is unchanged so it is not reinstalled, counters accumulate.
+	_, _ = f.Write(b[len(b)/3:])
+	f.Flush()
+	st := f.Stats()
+	assert.Greater(t, st.Frames, int64(30))
+	assert.Positive(t, st.Skipped)
+	assert.Equal(t, 1, scr.formats)
+	assert.Equal(t, int64(30)+int64(len(scr.frames)-30), st.Frames)
+	assert.Greater(t, st.Demux.Packets, int64(len(b)/188), "packets from both sessions are counted")
 }
