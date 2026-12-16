@@ -9,12 +9,13 @@ gopro9 stream record [flags]
 ### Options
 
 ```
-      --duration duration       stop after this long (default: until Ctrl-C)
-  -h, --help                    help for record
-      --idle-timeout duration   give up when no packets arrive for this long (default 5s)
-      --out string              output .ts file
-      --res 480|720|1080        webcam resolution when --webcam is set
-      --webcam                  use the full-resolution webcam stream instead of the preview
+      --duration duration                  stop after this long (default: until Ctrl-C)
+      --fov wide|narrow|superview|linear   webcam digital lens when --webcam is set (default wide)
+  -h, --help                               help for record
+      --idle-timeout duration              give up when no packets arrive for this long (default 5s)
+      --out string                         output .ts file
+      --res 480|720|1080                   webcam resolution when --webcam is set
+      --webcam                             use the full-resolution webcam stream instead of the preview
 ```
 
 ### Options inherited from parent commands

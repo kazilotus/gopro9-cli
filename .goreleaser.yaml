@@ -4,11 +4,27 @@ before:
   hooks:
     - go mod tidy
 builds:
+  # Linux and Windows are pure Go.
   - id: gopro9
     main: ./cmd/gopro9
     binary: gopro9
     env: [CGO_ENABLED=0]
-    goos: [darwin, linux, windows]
+    goos: [linux, windows]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w
+      - -X github.com/kazilotus/gopro9-cli/internal/buildinfo.Version={{.Version}}
+      - -X github.com/kazilotus/gopro9-cli/internal/buildinfo.Commit={{.ShortCommit}}
+      - -X github.com/kazilotus/gopro9-cli/internal/buildinfo.Date={{.Date}}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+  # macOS needs cgo for the native low-latency viewer (stream view), so the
+  # release job runs on a macOS runner; Apple clang cross-compiles amd64 there.
+  - id: gopro9-darwin
+    main: ./cmd/gopro9
+    binary: gopro9
+    env: [CGO_ENABLED=1]
+    goos: [darwin]
     goarch: [amd64, arm64]
     flags: [-trimpath]
     ldflags:

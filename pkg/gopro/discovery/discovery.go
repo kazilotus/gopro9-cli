@@ -126,6 +126,35 @@ func subnetCandidates(o *Options) ([]Candidate, error) {
 	return out, nil
 }
 
+// probeRetryDelay separates probe attempts while the context still has time.
+const probeRetryDelay = 250 * time.Millisecond
+
+// probeUntilDeadline probes once, then keeps probing while ctx has a deadline
+// that has not passed and no other candidate has answered (stop is closed).
+// A HERO9 that is finishing a mode switch (webcam stop, preview stop) or
+// waking its USB stack ignores HTTP for a few seconds, which a single short
+// probe would misreport as "no camera"; interfaces without a camera must not
+// hold discovery open once one has been found.
+func probeUntilDeadline(ctx context.Context, opts *Options, ep transport.Endpoint, stop <-chan struct{}) (string, error) {
+	for {
+		ver, err := opts.Probe(ctx, ep, opts.ProbeTimeout)
+		if err == nil {
+			return ver, nil
+		}
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) <= opts.ProbeTimeout/2 {
+			return "", err
+		}
+		select {
+		case <-ctx.Done():
+			return "", err
+		case <-stop:
+			return "", err
+		case <-time.After(probeRetryDelay):
+		}
+	}
+}
+
 // Discover probes every interface and returns the cameras that answered,
 // enriched with mDNS metadata when available. Explicit hosts are not probed here.
 func Discover(ctx context.Context, opts Options) ([]Candidate, error) {
@@ -136,15 +165,17 @@ func Discover(ctx context.Context, opts Options) ([]Candidate, error) {
 	}
 
 	var (
-		mu    sync.Mutex
-		found []Candidate
-		wg    sync.WaitGroup
+		mu       sync.Mutex
+		found    []Candidate
+		wg       sync.WaitGroup
+		stop     = make(chan struct{})
+		stopOnce sync.Once
 	)
 	for i := range cands {
 		wg.Add(1)
 		go func(c Candidate) {
 			defer wg.Done()
-			ver, perr := opts.Probe(ctx, c.Endpoint(), opts.ProbeTimeout)
+			ver, perr := probeUntilDeadline(ctx, &opts, c.Endpoint(), stop)
 			if perr != nil {
 				return
 			}
@@ -152,12 +183,18 @@ func Discover(ctx context.Context, opts Options) ([]Candidate, error) {
 			mu.Lock()
 			found = append(found, c)
 			mu.Unlock()
+			stopOnce.Do(func() { close(stop) }) // other interfaces stop retrying
 		}(cands[i])
 	}
 
 	var records []MDNSRecord
 	if opts.MDNSTimeout > 0 {
 		records, _ = opts.Browse(ctx, opts.MDNSTimeout) // best effort
+		if len(records) == 0 && ctx.Err() == nil {
+			// The HERO9 occasionally ignores the first query after idling
+			// but answers the next one at once.
+			records, _ = opts.Browse(ctx, opts.MDNSTimeout)
+		}
 	}
 	wg.Wait()
 

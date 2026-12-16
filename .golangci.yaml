@@ -80,6 +80,9 @@ linters:
         linters: [forbidigo]
       - path: internal/gen/
         linters: [forbidigo, gosec]
+      - path: internal/viewer/viewer_darwin\.go
+        linters: [gocritic]
+        text: dupImport # cgo's generated `import "C"` trips the check
 formatters:
   enable: [gofmt, gofumpt, goimports]
   settings:

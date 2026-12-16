@@ -64,6 +64,19 @@ transport_facts:
   accepted_hosts: ["<camera-ip>", "10.5.5.9", "localhost"]
   head_on_media: 403
   mdns_query_needs_multicast_interface_pin: true   # 2026-12-16: QU query answered only when IP_MULTICAST_IF = USB link
-  webcam_start_transient_500_after_zoom: true      # 2026-12-16: /gopro/webcam/start → 500 {"status":1,"error":1} <1 s after zoom change; retry succeeds
+  webcam_start_transient_500_after_zoom: true
+  webcam_stream:                                   # 2026-12-16: measured on HD9.01.01.72.70, res=1080
+    codec: h264_high
+    size: 1920x1080
+    fps: 29.97
+    b_frames: false                                # PTS == DTS on every packet
+    gop: 10
+    inband_sps_pps: true                           # AUD + SPS + PPS at every IDR
+    ts_packets_per_datagram: 7
+    extra_pids: [aac, ac3, unknown]
+  preview_stream:
+    codec: h264_main
+    size: 848x480
+    fps: 29.97      # 2026-12-16: /gopro/webcam/start → 500 {"status":1,"error":1} <1 s after zoom change; retry succeeds
   range_requests: true
   tls: false

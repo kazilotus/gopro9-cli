@@ -31,7 +31,11 @@ var mdnsGroup = netip.MustParseAddrPort("224.0.0.251:5353")
 
 // Browse sends an mDNS PTR query for the GoPro web service on every
 // multicast-capable IPv4 interface and collects answers for timeout.
-// It requests unicast responses (QU bit), so it does not need to bind port 5353.
+//
+// The query asks for a unicast reply (QU bit), which arrives on the sending
+// socket. RFC 6762 §5.4 lets a responder multicast instead when it has not
+// multicast that record recently, so a second socket joined to the mDNS group
+// on port 5353 (shared with the system responder) catches those answers too.
 func Browse(ctx context.Context, timeout time.Duration) ([]MDNSRecord, error) {
 	ifaces, err := net.Interfaces()
 	if err != nil {
@@ -50,6 +54,24 @@ func Browse(ctx context.Context, timeout time.Duration) ([]MDNSRecord, error) {
 		packets [][]byte
 		wg      sync.WaitGroup
 	)
+	deadline, _ := ctx.Deadline()
+	collect := func(conn *net.UDPConn) {
+		defer wg.Done()
+		defer func() { _ = conn.Close() }()
+		_ = conn.SetReadDeadline(deadline)
+		buf := make([]byte, 9000)
+		for {
+			n, _, rerr := conn.ReadFromUDPAddrPort(buf)
+			if rerr != nil {
+				return
+			}
+			pkt := make([]byte, n)
+			copy(pkt, buf[:n])
+			mu.Lock()
+			packets = append(packets, pkt)
+			mu.Unlock()
+		}
+	}
 	for _, ifc := range ifaces {
 		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagMulticast == 0 || ifc.Flags&net.FlagLoopback != 0 {
 			continue
@@ -75,26 +97,14 @@ func Browse(ctx context.Context, timeout time.Duration) ([]MDNSRecord, error) {
 				_ = conn.Close()
 				continue
 			}
+			// Multicast replies: best effort, the unicast path works without it.
+			if mc, merr := net.ListenMulticastUDP("udp4", &ifc, &net.UDPAddr{IP: mdnsGroup.Addr().AsSlice(), Port: int(mdnsGroup.Port())}); merr == nil {
+				wg.Add(1)
+				go collect(mc)
+			}
+			_, _ = conn.WriteToUDPAddrPort(query, mdnsGroup)
 			wg.Add(1)
-			go func(conn *net.UDPConn) {
-				defer wg.Done()
-				defer func() { _ = conn.Close() }()
-				_, _ = conn.WriteToUDPAddrPort(query, mdnsGroup)
-				deadline, _ := ctx.Deadline()
-				_ = conn.SetReadDeadline(deadline)
-				buf := make([]byte, 9000)
-				for {
-					n, _, rerr := conn.ReadFromUDPAddrPort(buf)
-					if rerr != nil {
-						return
-					}
-					pkt := make([]byte, n)
-					copy(pkt, buf[:n])
-					mu.Lock()
-					packets = append(packets, pkt)
-					mu.Unlock()
-				}
-			}(conn)
+			go collect(conn)
 		}
 	}
 	wg.Wait()

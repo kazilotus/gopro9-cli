@@ -11,8 +11,9 @@ Control a **GoPro HERO9 Black over a USB-C cable** from the terminal, and from G
   validation, zoom, turbo transfer, sleep, locate, clock.
 - Media: list with chapter groups, resumable size-verified parallel downloads,
   thumbnails, raw GPMF, telemetry decoded to **GPX / CSV / JSON**, HiLights, deletion.
-- Live: webcam mode and the preview stream received over UDP, recorded to `.ts` or
-  handed to ffplay / mpv / vlc.
+- Live: webcam mode and the preview stream received over UDP, shown in a **native
+  low-latency window** (macOS, no third-party player), recorded to `.ts`, or handed to
+  ffplay / mpv / vlc.
 - GoPro Labs: compose, validate, explain and render Labs command QR codes.
 - Diagnostics: USB discovery (subnet probe + mDNS), `doctor` with capability-drift
   probes, a generated capability matrix of what this firmware really supports.
@@ -48,8 +49,9 @@ gopro9 capture video --duration 10s
 gopro9 media list --grouped
 gopro9 media download --all --since 24h --out ~/GoPro
 gopro9 media telemetry 100GOPRO/GH010516.MP4 --format gpx --out ride.gpx
-gopro9 stream play            # preview stream in ffplay
-gopro9 webcam start --res 1080 && gopro9 stream play --webcam
+gopro9 stream view            # preview in a native low-latency window (macOS)
+gopro9 stream view --webcam --res 1080 --fov wide --rotate 180
+gopro9 stream play            # preview stream in ffplay / mpv / vlc
 gopro9 labs build --mode video --res 4K --fps 60 --start-in 10s --duration 30s
 ```
 
@@ -73,12 +75,30 @@ gopro9
 ├── media     list | tree | download | thumbnail | screennail | gpmf | telemetry
 │             hilight add|remove|moment | delete file|group|all
 ├── webcam    start | preview | stop | exit | status | version
-├── stream    start | stop | play | record
+├── stream    start | stop | view | play | record
 ├── labs      qr | time | build | validate | explain | extensions
 └── config show|path|set · completion · docs · version
 ```
 
 Full reference: [docs/commands/gopro9.md](docs/commands/gopro9.md).
+
+## Live view with no third-party player
+
+`stream view` is the shortest path from sensor to screen that a USB connection allows.
+The camera pushes MPEG-TS over UDP; `gopro9` demuxes it, hands every H.264 access unit
+to the Mac's hardware decoder through `AVSampleBufferDisplayLayer`, and the layer shows
+each picture the instant it is decoded. There is no demuxer probe, no reorder buffer and
+no presentation queue in between, so the remaining latency is the camera's own encoder.
+
+```sh
+gopro9 stream view                                   # 848x480 preview
+gopro9 stream view --webcam --res 1080 --fov wide    # 1920x1080, full sensor
+gopro9 stream view --webcam --res 1080 --rotate 180  # camera mounted upside down
+```
+
+Close the window or press Esc to stop; the stream is stopped on the camera too. This
+needs a macOS build with cgo (the release archives and `go install` on a Mac both are).
+Elsewhere, `stream play` opens the same stream in ffplay, mpv or vlc.
 
 ## Documentation
 
@@ -99,6 +119,11 @@ These are encoded in the SDK and the fake camera used by the tests:
 - Webcam start/stop/exit are slow mode switches. Aborting the request after 5 s left the
   camera's status endpoint returning 500 until a power cycle, so they get 30 s.
 - The telemetry endpoint returns an MP4 with a `gpmd` track, not raw GPMF.
+- The webcam stream is H.264 High 1080p30 with no B-frames, a keyframe every 10 frames
+  and SPS/PPS repeated in-band, sent as 7 TS packets per UDP datagram. That is why a
+  decoder can display every picture immediately.
+- mDNS answers only arrive when the query is pinned to the USB interface
+  (`IP_MULTICAST_IF`); the default route would send it out over Wi-Fi.
 
 ## Scope
 

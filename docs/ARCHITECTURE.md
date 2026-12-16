@@ -45,6 +45,7 @@ Additional findings from building against the camera (all encoded in `pkg/gopro`
 - Webcam start/stop/exit are slow mode switches. A 5 s client timeout that aborted `webcam/start` left `/gopro/camera/state` returning 500 until a power cycle; these requests use a 30 s timeout.
 - `/gopro/media/telemetry` returns an MP4 (`ftyp`, `moov`, `mdat`) whose single `meta`/`gpmd` track holds one DEVC payload per sample; `/gopro/media/gpmf` returns raw GPMF.
 - The preview stream is MPEG-TS (h264 848x480 + aac, ~6.6 Mbit/s) pushed to UDP 8554 on the host that started it.
+- The webcam stream is H.264 High 1920x1080 at 29.97 fps with no B-frames, an IDR every 10 frames and AUD/SPS/PPS in band per GOP, 7 TS packets per datagram (~7 Mbit/s). `stream view` relies on this to display each picture immediately (ADR 0006).
 
 Measured on the real camera (serial redacted), see `testdata/fixtures/hero9_HD9.01.01.72.70/`.
 
@@ -105,6 +106,8 @@ gopro9-cli/
 │   ├── gpmf/                        # GPMF/telemetry parser → typed streams (GPS5, ACCL, GYRO…) + GPX/CSV
 │   ├── webcam/                      # start/preview/stop/exit/status/version with typed Res/FOV
 │   ├── stream/                      # UDP 8554 receiver, TS passthrough to file/stdout, ffplay handoff
+│   ├── mpegts/                      # narrow TS demuxer: PAT/PMT → first H.264 PID → access units
+│   ├── h264/                        # Annex B split, SPS/PPS/IDR detection, AVCC re-framing
 │   └── labs/                        # Labs command language: tokenizer, AST, validator, builder, QR render
 ├── spec/
 │   ├── opengopro/openapi.json       # vendored upstream spec (pinned commit in SPEC_VERSION)
@@ -225,7 +228,8 @@ gopro9
 │   ├── hilight add <path> --at 12.5s | remove <path> --at | moment
 │   └── delete file <path> | group <path> | all      (requires --yes)
 ├── webcam    start [--res 480|720|1080] [--fov wide|narrow|superview|linear] | preview | stop | exit | status | version
-├── stream    start [--port 8554] | stop | play [--player ffplay|vlc|mpv] | record --out file.ts [--duration]
+├── stream    start [--port 8554] | stop | view [--webcam --res --fov --rotate 180] (native, macOS)
+│             | play [--player ffplay|vlc|mpv] | record --out file.ts [--duration]
 ├── labs
 │   ├── qr "<command>" [--png out.png] [--svg] [--ansi] [--size]     render a Labs QR code
 │   ├── time [--utc] [--precision]                                   precision time-sync QR

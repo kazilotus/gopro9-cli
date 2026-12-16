@@ -14,6 +14,7 @@ import (
 
 	"github.com/kazilotus/gopro9-cli/internal/cli/render"
 	"github.com/kazilotus/gopro9-cli/internal/exitcode"
+	"github.com/kazilotus/gopro9-cli/internal/viewer"
 )
 
 // Stdio bundles the process streams so commands never touch os.Std*.
@@ -36,9 +37,10 @@ type GlobalOptions struct {
 
 // App holds injected dependencies for the command tree.
 type App struct {
-	stdio Stdio
-	opts  GlobalOptions
-	now   func() time.Time
+	stdio      Stdio
+	opts       GlobalOptions
+	now        func() time.Time
+	openScreen func(viewer.Options) (viewer.Screen, error)
 }
 
 // Option configures an App.
@@ -47,9 +49,14 @@ type Option func(*App)
 // WithClock overrides the time source (tests).
 func WithClock(now func() time.Time) Option { return func(a *App) { a.now = now } }
 
+// WithScreen overrides how "stream view" opens its window (tests).
+func WithScreen(open func(viewer.Options) (viewer.Screen, error)) Option {
+	return func(a *App) { a.openScreen = open }
+}
+
 // NewApp constructs an App with defaults.
 func NewApp(stdio Stdio, opts ...Option) *App {
-	a := &App{stdio: stdio, now: time.Now}
+	a := &App{stdio: stdio, now: time.Now, openScreen: viewer.Open}
 	for _, o := range opts {
 		o(a)
 	}

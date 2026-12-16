@@ -6,7 +6,8 @@ Receive the preview or webcam stream: play it, record it, or just start/stop it
 
 The camera pushes MPEG-TS over UDP to this host. "start"/"stop" only toggle the
 low-resolution preview stream on the camera. "play" and "record" additionally
-open the UDP port here, start the stream, and stop it again when done.
+open the UDP port here, start the stream, and stop it again when done; "view"
+does the same into a native low-latency window (macOS).
 Use --webcam to drive the full-resolution webcam stream instead of the preview.
 
 ### Options
@@ -35,4 +36,5 @@ Use --webcam to drive the full-resolution webcam stream instead of the preview.
 * [gopro9 stream record](gopro9_stream_record.md)	 - Start the stream and save the raw MPEG-TS to a file
 * [gopro9 stream start](gopro9_stream_start.md)	 - Ask the camera to start the preview stream
 * [gopro9 stream stop](gopro9_stream_stop.md)	 - Ask the camera to stop the preview stream
+* [gopro9 stream view](gopro9_stream_view.md)	 - Show the stream in a native low-latency window (macOS)
 

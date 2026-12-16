@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kazilotus/gopro9-cli/internal/liveview"
 	"github.com/kazilotus/gopro9-cli/pkg/gopro"
 	"github.com/kazilotus/gopro9-cli/pkg/gopro/discovery"
 	"github.com/kazilotus/gopro9-cli/pkg/gopro/gpmf"
@@ -182,4 +183,54 @@ func TestMutatingStatePreserving(t *testing.T) {
 	require.NoError(t, err)
 	assert.Positive(t, stats.Packets)
 	t.Logf("preview stream: %d packets, %.2f Mbit/s", stats.Packets, stats.Bitrate()/1e6)
+}
+
+// countingScreen is a viewer.Screen that only counts; it lets the live-view
+// pipeline (UDP → TS demux → H.264 access units) run against the real camera
+// without opening a window.
+type countingScreen struct {
+	formats int
+	frames  int
+	width   int
+	height  int
+}
+
+func (c *countingScreen) SetParameterSets(sps, pps []byte) error {
+	if len(sps) == 0 || len(pps) == 0 {
+		return io.ErrUnexpectedEOF
+	}
+	c.formats++
+	return nil
+}
+func (c *countingScreen) Enqueue([]byte) error { c.frames++; return nil }
+func (c *countingScreen) Run() error           { return nil }
+func (c *countingScreen) Close()               {}
+func (c *countingScreen) Size() (int, int)     { return c.width, c.height }
+
+func TestPreviewStreamDemuxesToPictures(t *testing.T) {
+	if os.Getenv("GOPRO9_E2E_MUTATING") == "" {
+		t.Skip("GOPRO9_E2E_MUTATING not set (starts and stops the preview stream)")
+	}
+	cam := connect(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	conn, err := stream.Listen(stream.DefaultPort)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+
+	scr := &countingScreen{}
+	feed := liveview.New(scr)
+	require.NoError(t, cam.Stream.Start(ctx, 0))
+	_, err = stream.Receive(ctx, conn, feed, stream.ReceiveOptions{MaxDuration: 2 * time.Second, IdleTimeout: 5 * time.Second})
+	require.NoError(t, cam.Stream.Stop(ctx))
+	require.NoError(t, err)
+
+	st := feed.Stats()
+	t.Logf("live view: %d frames, %d keyframes, %d skipped, demux %+v", st.Frames, st.Keyframes, st.Skipped, st.Demux)
+	require.NoError(t, feed.Err())
+	assert.GreaterOrEqual(t, st.Frames, int64(30), "about 2 s at 30 fps")
+	assert.GreaterOrEqual(t, st.Keyframes, int64(1))
+	assert.Equal(t, 1, scr.formats, "parameter sets are stable within a session")
+	assert.Zero(t, st.Demux.SyncLosses)
+	assert.Less(t, st.Skipped, int64(15), "only the pictures before the first keyframe are skipped")
 }

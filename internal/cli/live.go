@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"strconv"
 	"time"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/kazilotus/gopro9-cli/internal/cli/render"
 	"github.com/kazilotus/gopro9-cli/internal/exitcode"
+	"github.com/kazilotus/gopro9-cli/internal/liveview"
+	"github.com/kazilotus/gopro9-cli/internal/viewer"
 	"github.com/kazilotus/gopro9-cli/pkg/gopro"
 	"github.com/kazilotus/gopro9-cli/pkg/gopro/settings"
 	"github.com/kazilotus/gopro9-cli/pkg/gopro/stream"
@@ -212,7 +215,8 @@ func (a *App) newStreamCommand() *cobra.Command {
 		Short: "Receive the preview or webcam stream: play it, record it, or just start/stop it",
 		Long: `The camera pushes MPEG-TS over UDP to this host. "start"/"stop" only toggle the
 low-resolution preview stream on the camera. "play" and "record" additionally
-open the UDP port here, start the stream, and stop it again when done.
+open the UDP port here, start the stream, and stop it again when done; "view"
+does the same into a native low-latency window (macOS).
 Use --webcam to drive the full-resolution webcam stream instead of the preview.`,
 	}
 	var port int
@@ -252,6 +256,7 @@ Use --webcam to drive the full-resolution webcam stream instead of the preview.`
 	var (
 		useWebcam bool
 		res       webcam.Resolution
+		fov       webcam.FOV
 		player    string
 		duration  time.Duration
 		out       string
@@ -270,7 +275,7 @@ Use --webcam to drive the full-resolution webcam stream instead of the preview.`
 			if err != nil {
 				return err
 			}
-			stopFn, err := a.startLive(cmd.Context(), cam, useWebcam, res, port)
+			stopFn, err := a.startLive(cmd.Context(), cam, liveOptions{webcam: useWebcam, res: res, fov: fov, hasFOV: cmd.Flags().Changed("fov"), port: port})
 			if err != nil {
 				return err
 			}
@@ -289,6 +294,7 @@ Use --webcam to drive the full-resolution webcam stream instead of the preview.`
 	play.Flags().StringVar(&player, "player", "", "player binary: ffplay, mpv or vlc (default: first found)")
 	play.Flags().BoolVar(&useWebcam, "webcam", false, "use the full-resolution webcam stream instead of the preview")
 	play.Flags().Var(&res, "res", "webcam resolution when --webcam is set")
+	play.Flags().Var(&fov, "fov", "webcam digital lens when --webcam is set")
 
 	record := &cobra.Command{
 		Use:   "record",
@@ -312,7 +318,7 @@ Use --webcam to drive the full-resolution webcam stream instead of the preview.`
 			if err != nil {
 				return err
 			}
-			stopFn, err := a.startLive(cmd.Context(), cam, useWebcam, res, port)
+			stopFn, err := a.startLive(cmd.Context(), cam, liveOptions{webcam: useWebcam, res: res, fov: fov, hasFOV: cmd.Flags().Changed("fov"), port: port})
 			if err != nil {
 				return err
 			}
@@ -332,8 +338,9 @@ Use --webcam to drive the full-resolution webcam stream instead of the preview.`
 	record.Flags().DurationVar(&idle, "idle-timeout", 5*time.Second, "give up when no packets arrive for this long")
 	record.Flags().BoolVar(&useWebcam, "webcam", false, "use the full-resolution webcam stream instead of the preview")
 	record.Flags().Var(&res, "res", "webcam resolution when --webcam is set")
+	record.Flags().Var(&fov, "fov", "webcam digital lens when --webcam is set")
 
-	cmd.AddCommand(start, stop, play, record)
+	cmd.AddCommand(start, stop, play, record, a.newStreamViewCommand(&port))
 	return cmd
 }
 
@@ -344,29 +351,164 @@ func portParam(port int) int {
 	return port
 }
 
+// liveOptions say which live stream to start and how.
+type liveOptions struct {
+	webcam bool
+	res    webcam.Resolution
+	fov    webcam.FOV
+	hasFOV bool
+	port   int
+}
+
 // startLive starts either the preview stream or the webcam and returns a stop
 // function that always runs with a short grace context.
-func (a *App) startLive(ctx context.Context, cam *gopro.Camera, useWebcam bool, res webcam.Resolution, port int) (func(), error) {
+func (a *App) startLive(ctx context.Context, cam *gopro.Camera, o liveOptions) (func(), error) {
 	var startErr error
-	if useWebcam {
-		startErr = cam.Webcam.Start(ctx, webcam.StartOptions{Resolution: res, Port: portParam(port)})
-	} else {
-		startErr = cam.Stream.Start(ctx, portParam(port))
+	switch {
+	case o.webcam && o.hasFOV:
+		opts := webcam.StartOptions{Resolution: o.res, FOV: o.fov, HasFOV: true, Port: portParam(o.port)}
+		startErr = cam.Webcam.StartWithLens(ctx, opts, webcamLensGetter(cam), webcamLensSetter(cam))
+	case o.webcam:
+		startErr = cam.Webcam.Start(ctx, webcam.StartOptions{Resolution: o.res, Port: portParam(o.port)})
+	default:
+		startErr = cam.Stream.Start(ctx, portParam(o.port))
 	}
 	if startErr != nil {
 		return nil, wrapCameraErr(startErr)
 	}
 	return func() {
 		grace := 3 * time.Second
-		if useWebcam {
+		if o.webcam {
 			grace = webcam.ModeSwitchTimeout
 		}
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), grace)
 		defer cancel()
-		if useWebcam {
+		if o.webcam {
 			_ = cam.Webcam.Stop(sctx)
 			return
 		}
 		_ = cam.Stream.Stop(sctx)
 	}, nil
+}
+
+// --- stream view -----------------------------------------------------------
+
+type viewStats struct {
+	liveview.Stats `yaml:",inline"`
+	Width          int           `json:"width" yaml:"width"`
+	Height         int           `json:"height" yaml:"height"`
+	Packets        int64         `json:"packets" yaml:"packets"`
+	Bytes          int64         `json:"bytes" yaml:"bytes"`
+	Duration       time.Duration `json:"duration" yaml:"duration"`
+	Mbps           float64       `json:"mbps" yaml:"mbps"`
+}
+
+func (r viewStats) Headers() []string { return nil }
+func (r viewStats) Rows() [][]string {
+	kv := render.KV{
+		{"frames", strconv.FormatInt(r.Frames, 10)},
+		{"keyframes", strconv.FormatInt(r.Keyframes, 10)},
+		{"skipped", strconv.FormatInt(r.Skipped, 10)},
+		{"size", fmt.Sprintf("%dx%d", r.Width, r.Height)},
+		{"packets", strconv.FormatInt(r.Packets, 10)},
+		{"bytes", humanBytes(r.Bytes)},
+		{"duration", r.Duration.Round(time.Millisecond).String()},
+		{"bitrate", fmt.Sprintf("%.2f Mbit/s", r.Mbps)},
+	}
+	return kv.Rows()
+}
+func (r viewStats) Plain() string { return strconv.FormatInt(r.Frames, 10) }
+
+func (a *App) newStreamViewCommand(port *int) *cobra.Command {
+	var (
+		useWebcam bool
+		res       webcam.Resolution
+		fov       webcam.FOV
+		rotate    int
+		idle      time.Duration
+	)
+	view := &cobra.Command{
+		Use:   "view",
+		Short: "Show the stream in a native low-latency window (macOS)",
+		Long: `Open a window and hand the camera's H.264 straight to the system's hardware
+decoder, showing every picture the moment it is decoded. There is no external
+player and no buffering stage, so the only latency left is the camera's own
+encoder. Close the window, press Esc, or hit Ctrl-C to stop; the camera stream
+is stopped as well. Native display exists on macOS builds; elsewhere use
+"stream play" with an external player.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if rotate != 0 && rotate != 180 {
+				return newUsageError("--rotate must be 0 or 180")
+			}
+			conn, err := stream.Listen(*port)
+			if err != nil {
+				return &cameraError{err: err, code: exitcode.Unavailable}
+			}
+			defer func() { _ = conn.Close() }()
+			bound := conn.LocalAddr().(*net.UDPAddr).Port //nolint:forcetypeassert // Listen always returns a UDP address
+			cam, err := a.connect(cmd.Context())
+			if err != nil {
+				return err
+			}
+			stopFn, err := a.startLive(cmd.Context(), cam, liveOptions{webcam: useWebcam, res: res, fov: fov, hasFOV: cmd.Flags().Changed("fov"), port: bound})
+			if err != nil {
+				return err
+			}
+			defer stopFn()
+
+			title := "GoPro HERO9 preview"
+			if useWebcam {
+				title = "GoPro HERO9 webcam"
+				if cmd.Flags().Changed("res") {
+					title += " " + res.String()
+				}
+			}
+			scr, err := a.openScreen(viewer.Options{Title: title, Rotate: rotate})
+			if err != nil {
+				if errors.Is(err, viewer.ErrUnsupported) {
+					return &cameraError{err: err, code: exitcode.Unavailable}
+				}
+				return &cameraError{err: err, code: exitcode.Software}
+			}
+			rctx, cancel := context.WithCancel(cmd.Context())
+			defer cancel()
+			feed := liveview.New(scr)
+			var (
+				recvStats stream.Stats
+				recvErr   error
+				done      = make(chan struct{})
+			)
+			go func() {
+				defer close(done)
+				recvStats, recvErr = stream.Receive(rctx, conn, feed, stream.ReceiveOptions{IdleTimeout: idle})
+				scr.Close()
+			}()
+			if !a.opts.Quiet {
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "viewing (close the window or press Esc to stop)")
+			}
+			_ = scr.Run()
+			cancel()
+			<-done
+			feed.Flush()
+			if recvErr != nil && !errors.Is(recvErr, context.Canceled) {
+				switch {
+				case errors.Is(recvErr, stream.ErrNoData):
+					return &cameraError{err: recvErr, code: exitcode.TempFail}
+				case feed.Err() != nil:
+					return &cameraError{err: recvErr, code: exitcode.Software}
+				default:
+					return &cameraError{err: recvErr, code: exitcode.IOErr}
+				}
+			}
+			w, h := scr.Size()
+			return a.print(cmd, viewStats{Stats: feed.Stats(), Width: w, Height: h, Packets: recvStats.Packets, Bytes: recvStats.Bytes, Duration: recvStats.Duration, Mbps: recvStats.Bitrate() / 1e6})
+		},
+	}
+	view.Flags().BoolVar(&useWebcam, "webcam", false, "use the full-resolution webcam stream instead of the preview")
+	view.Flags().Var(&res, "res", "webcam resolution when --webcam is set")
+	view.Flags().Var(&fov, "fov", "webcam digital lens when --webcam is set")
+	view.Flags().IntVar(&rotate, "rotate", 0, "rotate the picture: 0 or 180")
+	view.Flags().DurationVar(&idle, "idle-timeout", 10*time.Second, "give up when no packets arrive for this long")
+	return view
 }

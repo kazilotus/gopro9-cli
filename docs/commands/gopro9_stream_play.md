@@ -9,10 +9,11 @@ gopro9 stream play [flags]
 ### Options
 
 ```
-  -h, --help               help for play
-      --player string      player binary: ffplay, mpv or vlc (default: first found)
-      --res 480|720|1080   webcam resolution when --webcam is set
-      --webcam             use the full-resolution webcam stream instead of the preview
+      --fov wide|narrow|superview|linear   webcam digital lens when --webcam is set (default wide)
+  -h, --help                               help for play
+      --player string                      player binary: ffplay, mpv or vlc (default: first found)
+      --res 480|720|1080                   webcam resolution when --webcam is set
+      --webcam                             use the full-resolution webcam stream instead of the preview
 ```
 
 ### Options inherited from parent commands

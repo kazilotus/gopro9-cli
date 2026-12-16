@@ -68,6 +68,10 @@ type Server struct {
 	// start (default 50, ~20 ms apart).
 	StreamPort    int
 	StreamPackets int
+	// StreamFixture, when set, is a real MPEG-TS recording that is sent in
+	// 7-packet datagrams (wrapping around) instead of the synthetic sync-only
+	// packets, so demuxing can be exercised end to end.
+	StreamFixture []byte
 }
 
 // MediaFile is one file on the fake SD card.
@@ -788,6 +792,7 @@ func (s *Server) emitTS(r *http.Request) {
 	}
 	s.mu.Lock()
 	count := s.StreamPackets
+	fixture := s.StreamFixture
 	s.mu.Unlock()
 	go func() {
 		conn, derr := (&net.Dialer{}).DialContext(context.Background(), "udp", net.JoinHostPort(host, strconv.Itoa(port)))
@@ -795,10 +800,12 @@ func (s *Server) emitTS(r *http.Request) {
 			return
 		}
 		defer func() { _ = conn.Close() }()
-		pkt := make([]byte, 188*7) // 7 TS packets per datagram like the camera
+		const datagram = 188 * 7 // 7 TS packets per datagram like the camera
+		pkt := make([]byte, datagram)
 		for i := 0; i < 7; i++ {
 			pkt[i*188] = 0x47
 		}
+		offset := 0
 		for i := 0; i < count; i++ {
 			s.mu.Lock()
 			streaming := s.Streaming || s.WebcamStatus == 2 || s.WebcamStatus == 3
@@ -806,7 +813,19 @@ func (s *Server) emitTS(r *http.Request) {
 			if !streaming {
 				return
 			}
-			_, _ = conn.Write(pkt)
+			out := pkt
+			if len(fixture) >= 188 {
+				end := offset + datagram
+				if end > len(fixture) {
+					end = len(fixture) - len(fixture)%188
+				}
+				out = fixture[offset:end]
+				offset = end
+				if offset >= len(fixture)-len(fixture)%188 {
+					offset = 0
+				}
+			}
+			_, _ = conn.Write(out)
 			time.Sleep(20 * time.Millisecond)
 		}
 	}()

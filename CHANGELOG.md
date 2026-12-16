@@ -6,6 +6,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `stream view`: a native low-latency live view on macOS with no third-party player. The
+  camera's MPEG-TS is demuxed in Go (`pkg/gopro/mpegts`), the H.264 access units are
+  re-framed for the hardware decoder (`pkg/gopro/h264`) and handed to
+  `AVSampleBufferDisplayLayer`, which shows each picture the moment it is decoded. Supports
+  the preview and the webcam stream (`--webcam --res --fov`) and `--rotate 180`. Verified on
+  hardware at 1080p30 with about 4 % CPU. Other platforms get a clear "unsupported" exit
+  and keep `stream play`.
+- `--fov` on `stream play` and `stream record` when `--webcam` is set.
+- The fake camera can replay a real transport stream (`StreamFixture`) so the live-view
+  pipeline is tested end to end without hardware.
+
+### Changed
+
+- macOS release binaries are built with cgo on a macOS runner (needed for the native
+  viewer); Linux and Windows stay pure Go.
+
 ### Security
 
 - Toolchain go1.26.12 and golang.org/x/net v0.64.0 to clear GO-2026-7052 (net/http trailer CPU
@@ -13,6 +31,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Auto-discovery keeps re-probing until its window closes (8 s when `--host` is not
+  given) instead of giving up after one 1.5 s attempt. The HERO9 ignores HTTP for a few
+  seconds after a webcam or preview stop and on first contact after idling, which used
+  to surface as "no camera found" right after `stream view` or `webcam stop` returned.
+  Interfaces without a camera stop retrying as soon as one answers, so the common case
+  is as fast as before.
+- mDNS enrichment re-queries once when the first query is silent, and also listens on
+  the multicast group so RFC 6762 multicast replies are not missed.
 - mDNS discovery now pins the multicast query to each interface (`IP_MULTICAST_IF`). Binding the
   socket to the interface address was not enough: the kernel routed `224.0.0.251` through the
   default route (Wi-Fi), so the camera on the USB link never saw the query and `doctor` reported

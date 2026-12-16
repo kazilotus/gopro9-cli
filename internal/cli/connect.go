@@ -30,11 +30,17 @@ func (a *App) connect(ctx context.Context) (*gopro.Camera, error) {
 	return gopro.New(ep, opts...), nil
 }
 
+// discoveryWindow bounds auto-discovery when --host is not given.
+const discoveryWindow = 8 * time.Second
+
 func (a *App) endpoint(ctx context.Context) (transport.Endpoint, error) {
 	if a.opts.Host != "" {
 		return transport.Endpoint{Host: a.opts.Host, Port: a.opts.Port}, nil
 	}
-	dctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	// The camera ignores HTTP for a few seconds after a mode switch (webcam
+	// or preview stop) and on first contact after idling; discovery keeps
+	// probing until this window closes.
+	dctx, cancel := context.WithTimeout(ctx, discoveryWindow)
 	defer cancel()
 	found, err := discovery.Discover(dctx, discovery.Options{Port: a.opts.Port, ProbeTimeout: 1500 * time.Millisecond})
 	if err != nil {

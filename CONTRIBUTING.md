@@ -12,7 +12,9 @@ make lint           # golangci-lint v2
 make generate-check # generated code matches spec/
 ```
 
-Go 1.25 and `golangci-lint` v2.8+ are required. `make help` lists all targets.
+Go 1.26 and `golangci-lint` v2.15+ are required. On macOS the Xcode Command Line Tools
+are needed too: `stream view` is Objective-C behind cgo (`internal/viewer`), and the
+darwin release binaries are built with `CGO_ENABLED=1`. `make help` lists all targets.
 
 ## Project layout
 
