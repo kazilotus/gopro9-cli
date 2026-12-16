@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- mDNS discovery now pins the multicast query to each interface (`IP_MULTICAST_IF`). Binding the
+  socket to the interface address was not enough: the kernel routed `224.0.0.251` through the
+  default route (Wi-Fi), so the camera on the USB link never saw the query and `doctor` reported
+  a `mdns warn` with firmware and serial missing from `discover`.
 - `webcam start --fov` now applies the lens with the only sequence HERO9 firmware honours
   (stop → set webcam-digital-lenses → start); the camera ignores the `fov` query parameter and
   resets the lens to Superview when entering webcam mode.

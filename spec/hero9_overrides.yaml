@@ -63,5 +63,7 @@ transport_facts:
   host_header_required: true
   accepted_hosts: ["<camera-ip>", "10.5.5.9", "localhost"]
   head_on_media: 403
+  mdns_query_needs_multicast_interface_pin: true   # 2026-12-16: QU query answered only when IP_MULTICAST_IF = USB link
+  webcam_start_transient_500_after_zoom: true      # 2026-12-16: /gopro/webcam/start → 500 {"status":1,"error":1} <1 s after zoom change; retry succeeds
   range_requests: true
   tls: false

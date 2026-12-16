@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+	"golang.org/x/net/ipv4"
 )
 
 // ServiceName is the mDNS service the camera advertises.
@@ -64,6 +65,14 @@ func Browse(ctx context.Context, timeout time.Duration) ([]MDNSRecord, error) {
 			}
 			conn, lerr := net.ListenUDP("udp4", &net.UDPAddr{IP: ipn.IP})
 			if lerr != nil {
+				continue
+			}
+			// Pin multicast egress to this interface. Binding to the
+			// interface address is not enough: the kernel routes 224.0.0.0/4
+			// through the default route (usually Wi-Fi), so the query never
+			// reaches the camera on the USB link.
+			if merr := ipv4.NewPacketConn(conn).SetMulticastInterface(&ifc); merr != nil {
+				_ = conn.Close()
 				continue
 			}
 			wg.Add(1)
