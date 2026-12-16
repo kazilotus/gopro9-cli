@@ -8,7 +8,7 @@ Open a window and hand the camera's H.264 straight to the system's hardware
 decoder, showing every picture the moment it is decoded. There is no external
 player and no buffering stage, so the only latency left is the camera's own
 encoder. Close the window, press Esc, or hit Ctrl-C to stop; the camera stream
-is stopped as well. Native display exists on macOS builds; elsewhere use
+is stopped as well. Press r to turn the picture clockwise and R counter-clockwise. Native display exists on macOS builds; elsewhere use
 "stream play" with an external player.
 
 ```
@@ -22,7 +22,7 @@ gopro9 stream view [flags]
   -h, --help                               help for view
       --idle-timeout duration              give up when no packets arrive for this long (default 10s)
       --res 480|720|1080                   webcam resolution when --webcam is set
-      --rotate int                         rotate the picture: 0 or 180
+      --rotate int                         rotate the picture clockwise: 0, 90, 180 or 270 (press r / R in the window to turn live)
       --webcam                             use the full-resolution webcam stream instead of the preview
 ```
 

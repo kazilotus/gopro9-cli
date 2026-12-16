@@ -15,8 +15,13 @@ import "errors"
 type Options struct {
 	// Title is the window title.
 	Title string
-	// Rotate turns the picture by 0 or 180 degrees.
+	// Rotate turns the picture clockwise by 0, 90, 180 or 270 degrees.
 	Rotate int
+}
+
+// ValidRotation reports whether degrees is one of the supported rotations.
+func ValidRotation(degrees int) bool {
+	return degrees == 0 || degrees == 90 || degrees == 180 || degrees == 270
 }
 
 // ErrUnsupported is returned by Open where no native viewer exists.
@@ -41,4 +46,8 @@ type Screen interface {
 	Close()
 	// Size reports the coded picture size once parameter sets are known.
 	Size() (width, height int)
+	// Rotate turns the picture to the given clockwise angle (0, 90, 180, 270).
+	Rotate(degrees int) error
+	// Rotation reports the current clockwise angle.
+	Rotation() int
 }

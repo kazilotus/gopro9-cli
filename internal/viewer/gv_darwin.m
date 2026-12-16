@@ -12,6 +12,48 @@ static AVSampleBufferDisplayLayer *gLayer;
 static CMVideoFormatDescriptionRef gFormat;
 static BOOL gSized;
 static BOOL gClosed;
+static int gRotate;      // 0, 90, 180, 270 clockwise
+static int gWidth, gHeight; // coded picture size, 0 until known
+
+// gv_apply_rotation sizes and turns the display layer so the picture fills
+// the view at the current rotation. Main thread only.
+static void gv_apply_rotation(NSView *view) {
+    CGRect b = view.bounds;
+    BOOL quarter = (gRotate == 90 || gRotate == 270);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    gLayer.position = CGPointMake(CGRectGetMidX(b), CGRectGetMidY(b));
+    if (quarter) {
+        gLayer.bounds = CGRectMake(0, 0, b.size.height, b.size.width);
+    } else {
+        gLayer.bounds = CGRectMake(0, 0, b.size.width, b.size.height);
+    }
+    // CALayer rotates counter-clockwise for positive angles; we want clockwise.
+    gLayer.transform = CATransform3DMakeRotation(-gRotate * M_PI / 180.0, 0, 0, 1);
+    [CATransaction commit];
+}
+
+// gv_fit_window gives the window the picture's aspect ratio at the current
+// rotation, keeping its current width. Main thread only.
+static void gv_fit_window(void) {
+    if (gWidth <= 0 || gHeight <= 0 || gClosed) {
+        return;
+    }
+    BOOL quarter = (gRotate == 90 || gRotate == 270);
+    CGFloat pw = quarter ? gHeight : gWidth;
+    CGFloat ph = quarter ? gWidth : gHeight;
+    gWindow.contentAspectRatio = NSMakeSize(pw, ph);
+    NSRect content = [gWindow contentRectForFrameRect:gWindow.frame];
+    CGFloat w = content.size.width;
+    CGFloat h = w * ph / pw;
+    NSRect screen = gWindow.screen.visibleFrame;
+    if (h > screen.size.height * 0.9) { // portrait windows get tall fast
+        h = screen.size.height * 0.9;
+        w = h * pw / ph;
+    }
+    [gWindow setContentSize:NSMakeSize(w, h)];
+    [gWindow center];
+}
 
 static void gv_stop_runloop(void) {
     [NSApp stop:nil];
@@ -38,7 +80,20 @@ static void gv_stop_runloop(void) {
         [self.window performClose:nil];
         return;
     }
+    NSString *chars = event.charactersIgnoringModifiers;
+    if ([chars isEqualToString:@"r"]) { // rotate clockwise
+        gv_set_rotation((gRotate + 90) % 360);
+        return;
+    }
+    if ([chars isEqualToString:@"R"]) { // rotate counter-clockwise
+        gv_set_rotation((gRotate + 270) % 360);
+        return;
+    }
     [super keyDown:event];
+}
+- (void)layout {
+    [super layout];
+    gv_apply_rotation(self);
 }
 - (void)viewDidChangeBackingProperties {
     [super viewDidChangeBackingProperties];
@@ -89,7 +144,7 @@ int gv_init(const char *title, int rotate) {
         gWindow.title = [NSString stringWithUTF8String:title];
         gWindow.delegate = gDelegate;
         gWindow.releasedWhenClosed = NO;
-        gWindow.contentAspectRatio = NSMakeSize(16, 9);
+        gWindow.contentAspectRatio = (rotate == 90 || rotate == 270) ? NSMakeSize(9, 16) : NSMakeSize(16, 9);
         gWindow.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
 
         GVView *view = [[GVView alloc] initWithFrame:rect];
@@ -98,14 +153,11 @@ int gv_init(const char *title, int rotate) {
 
         gLayer = [AVSampleBufferDisplayLayer layer];
         gLayer.videoGravity = AVLayerVideoGravityResizeAspect;
-        gLayer.frame = view.layer.bounds;
-        gLayer.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
         gLayer.contentsScale = gWindow.backingScaleFactor;
         gLayer.preventsDisplaySleepDuringVideoPlayback = YES;
-        if (rotate == 180) {
-            gLayer.transform = CATransform3DMakeRotation(M_PI, 0, 0, 1);
-        }
         [view.layer addSublayer:gLayer];
+        gRotate = rotate;
+        gv_apply_rotation(view);
 
         gWindow.contentView = view;
         [gWindow makeFirstResponder:view];
@@ -134,13 +186,11 @@ int gv_set_format(const uint8_t *sps, size_t sps_len, const uint8_t *pps, size_t
     }
     dispatch_async(dispatch_get_main_queue(), ^{
         [gLayer flush];
-        if (!gSized && dims.width > 0 && dims.height > 0 && !gClosed) {
+        gWidth = dims.width;
+        gHeight = dims.height;
+        if (!gSized && dims.width > 0 && dims.height > 0) {
             gSized = YES;
-            gWindow.contentAspectRatio = NSMakeSize(dims.width, dims.height);
-            NSRect content = [gWindow contentRectForFrameRect:gWindow.frame];
-            CGFloat w = content.size.width;
-            [gWindow setContentSize:NSMakeSize(w, w * dims.height / dims.width)];
-            [gWindow center];
+            gv_fit_window();
         }
     });
     return 0;
@@ -187,6 +237,19 @@ void gv_run(void) {
         [NSApp run];
     }
 }
+
+void gv_set_rotation(int degrees) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (gClosed) {
+            return;
+        }
+        gRotate = ((degrees % 360) + 360) % 360;
+        gv_apply_rotation(gWindow.contentView);
+        gv_fit_window();
+    });
+}
+
+int gv_rotation(void) { return gRotate; }
 
 void gv_close(void) {
     dispatch_async(dispatch_get_main_queue(), ^{

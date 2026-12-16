@@ -60,6 +60,9 @@ func (s *testScreen) Run() error {
 func (s *testScreen) Close()           { s.once.Do(func() { close(s.done) }) }
 func (s *testScreen) Size() (int, int) { return 64, 64 }
 
+func (s *testScreen) Rotate(int) error { return nil }
+func (s *testScreen) Rotation() int    { return s.opts.Rotate }
+
 func runCamScreen(t *testing.T, cam *fakecam.Server, open func(viewer.Options) (viewer.Screen, error), args ...string) (string, string, int) {
 	t.Helper()
 	ep := cam.Endpoint()
@@ -149,7 +152,7 @@ func TestStreamViewUsageErrors(t *testing.T) {
 	cam := fakecam.New(t)
 	cam.StreamPackets = 0
 	open := func(viewer.Options) (viewer.Screen, error) { return newTestScreen(0), nil }
-	_, errOut, code := runCamScreen(t, cam, open, "stream", "view", "--rotate", "90")
+	_, errOut, code := runCamScreen(t, cam, open, "stream", "view", "--rotate", "45")
 	assert.Equal(t, 64, code)
 	assert.Contains(t, errOut, "rotate")
 	_, _, code = runCamScreen(t, cam, open, "stream", "view", "--webcam", "--res", "4k")

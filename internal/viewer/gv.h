@@ -19,6 +19,13 @@ int gv_enqueue(const uint8_t *data, size_t len);
 // gv_run runs the Cocoa event loop until the window closes. Main thread only.
 void gv_run(void);
 
+// gv_set_rotation turns the picture to 0, 90, 180 or 270 degrees clockwise
+// and reshapes the window. Any thread.
+void gv_set_rotation(int degrees);
+
+// gv_rotation returns the current rotation in degrees.
+int gv_rotation(void);
+
 // gv_close closes the window from any thread, which makes gv_run return.
 void gv_close(void);
 

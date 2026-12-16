@@ -94,6 +94,7 @@ no presentation queue in between, so the remaining latency is the camera's own e
 gopro9 stream view                                   # 848x480 preview
 gopro9 stream view --webcam --res 1080 --fov wide    # 1920x1080, full sensor
 gopro9 stream view --webcam --res 1080 --rotate 180  # camera mounted upside down
+gopro9 stream view --webcam --res 1080 --rotate 90   # portrait; r / R turn it live
 ```
 
 Close the window or press Esc to stop; the stream is stopped on the camera too. This

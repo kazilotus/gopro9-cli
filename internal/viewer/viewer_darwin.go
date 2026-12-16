@@ -31,8 +31,8 @@ type screen struct {
 
 // Open creates the window. Only one viewer per process is supported.
 func Open(o Options) (Screen, error) {
-	if o.Rotate != 0 && o.Rotate != 180 {
-		return nil, fmt.Errorf("viewer: rotate must be 0 or 180, got %d", o.Rotate)
+	if !ValidRotation(o.Rotate) {
+		return nil, fmt.Errorf("viewer: rotate must be 0, 90, 180 or 270, got %d", o.Rotate)
 	}
 	if !opened.CompareAndSwap(false, true) {
 		return nil, errors.New("viewer: already open")
@@ -86,6 +86,16 @@ func (s *screen) Run() error {
 }
 
 func (s *screen) Close() { C.gv_close() }
+
+func (s *screen) Rotate(degrees int) error {
+	if !ValidRotation(degrees) {
+		return fmt.Errorf("viewer: rotate must be 0, 90, 180 or 270, got %d", degrees)
+	}
+	C.gv_set_rotation(C.int(degrees))
+	return nil
+}
+
+func (s *screen) Rotation() int { return int(C.gv_rotation()) }
 
 func (s *screen) Size() (int, int) {
 	s.mu.Lock()

@@ -60,6 +60,8 @@ func (s *fakeScreen) Close() {
 	s.mu.Unlock()
 }
 func (s *fakeScreen) Size() (int, int) { return 64, 64 }
+func (s *fakeScreen) Rotate(int) error { return nil }
+func (s *fakeScreen) Rotation() int    { return 0 }
 
 func fixture(t *testing.T) []byte {
 	t.Helper()

@@ -434,12 +434,12 @@ func (a *App) newStreamViewCommand(port *int) *cobra.Command {
 decoder, showing every picture the moment it is decoded. There is no external
 player and no buffering stage, so the only latency left is the camera's own
 encoder. Close the window, press Esc, or hit Ctrl-C to stop; the camera stream
-is stopped as well. Native display exists on macOS builds; elsewhere use
+is stopped as well. Press r to turn the picture clockwise and R counter-clockwise. Native display exists on macOS builds; elsewhere use
 "stream play" with an external player.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if rotate != 0 && rotate != 180 {
-				return newUsageError("--rotate must be 0 or 180")
+			if !viewer.ValidRotation(rotate) {
+				return newUsageError("--rotate must be 0, 90, 180 or 270")
 			}
 			conn, err := stream.Listen(*port)
 			if err != nil {
@@ -508,7 +508,7 @@ is stopped as well. Native display exists on macOS builds; elsewhere use
 	view.Flags().BoolVar(&useWebcam, "webcam", false, "use the full-resolution webcam stream instead of the preview")
 	view.Flags().Var(&res, "res", "webcam resolution when --webcam is set")
 	view.Flags().Var(&fov, "fov", "webcam digital lens when --webcam is set")
-	view.Flags().IntVar(&rotate, "rotate", 0, "rotate the picture: 0 or 180")
+	view.Flags().IntVar(&rotate, "rotate", 0, "rotate the picture clockwise: 0, 90, 180 or 270 (press r / R in the window to turn live)")
 	view.Flags().DurationVar(&idle, "idle-timeout", 10*time.Second, "give up when no packets arrive for this long")
 	return view
 }

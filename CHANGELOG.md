@@ -12,7 +12,8 @@ All notable changes to this project are documented here. The format follows
   camera's MPEG-TS is demuxed in Go (`pkg/gopro/mpegts`), the H.264 access units are
   re-framed for the hardware decoder (`pkg/gopro/h264`) and handed to
   `AVSampleBufferDisplayLayer`, which shows each picture the moment it is decoded. Supports
-  the preview and the webcam stream (`--webcam --res --fov`) and `--rotate 180`. Verified on
+  the preview and the webcam stream (`--webcam --res --fov`) and `--rotate 90|180|270`,
+  with `r` / `R` turning the picture live. Verified on
   hardware at 1080p30 with about 4 % CPU. Other platforms get a clear "unsupported" exit
   and keep `stream play`.
 - `--fov` on `stream play` and `stream record` when `--webcam` is set.

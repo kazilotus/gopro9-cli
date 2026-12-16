@@ -207,6 +207,9 @@ func (c *countingScreen) Run() error           { return nil }
 func (c *countingScreen) Close()               {}
 func (c *countingScreen) Size() (int, int)     { return c.width, c.height }
 
+func (c *countingScreen) Rotate(int) error { return nil }
+func (c *countingScreen) Rotation() int    { return 0 }
+
 func TestPreviewStreamDemuxesToPictures(t *testing.T) {
 	if os.Getenv("GOPRO9_E2E_MUTATING") == "" {
 		t.Skip("GOPRO9_E2E_MUTATING not set (starts and stops the preview stream)")
