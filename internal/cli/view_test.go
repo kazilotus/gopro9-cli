@@ -178,7 +178,8 @@ func TestStreamViewReconnectsWhenStreamStops(t *testing.T) {
 	out, errOut, code := runCamScreen(t, cam, open, "stream", "view", "--webcam", "--udp-port", strconv.Itoa(port),
 		"--idle-timeout", "300ms", "--reconnect-wait", "100ms", "--output", "json")
 	require.Equal(t, 0, code, errOut)
-	assert.Contains(t, errOut, "reconnecting")
+	assert.Equal(t, 1, strings.Count(errOut, "reconnecting"), "announced once per outage, not per attempt")
+	assert.Contains(t, errOut, "reconnected after")
 	assert.Contains(t, out, `"reconnects": 1`)
 	assert.GreaterOrEqual(t, scr.frames, 70)
 	assert.Contains(t, strings.Join(scr.titles, "|"), "(reconnecting)")

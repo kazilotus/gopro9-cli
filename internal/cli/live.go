@@ -512,15 +512,18 @@ external player.`,
 				// The stream went quiet after delivering pictures: keep the
 				// window and bring the camera back.
 				lost := time.Now()
+				announce := func() {
+					scr.SetTitle(title + " (reconnecting)")
+					streaming = false
+					if !a.opts.Quiet {
+						_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "%s stream stopped after %d packets; reconnecting until the camera answers\n", time.Now().Format("15:04:05"), stats.Packets)
+					}
+				}
+				announce()
 				for rctx.Err() == nil {
 					if reconnectFor > 0 && time.Since(lost) > reconnectFor {
 						recvErr = fmt.Errorf("stream view: camera did not come back within %s", reconnectFor)
 						return
-					}
-					scr.SetTitle(title + " (reconnecting)")
-					streaming = false
-					if !a.opts.Quiet {
-						_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "stream stopped after %d packets; reconnecting\n", stats.Packets)
 					}
 					select {
 					case <-rctx.Done():
@@ -539,12 +542,16 @@ external player.`,
 					reconnects++
 					feed.Reset()
 					scr.SetTitle(title)
+					if !a.opts.Quiet {
+						_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "%s reconnected after %s\n", time.Now().Format("15:04:05"), time.Since(lost).Round(time.Second))
+					}
 					stats, recvErr = stream.Receive(rctx, conn, feed, stream.ReceiveOptions{IdleTimeout: idle})
 					total = addStats(total, stats)
 					if rctx.Err() != nil || feed.Err() != nil {
 						return
 					}
 					lost = time.Now()
+					announce()
 				}
 			}()
 			_ = scr.Run()
